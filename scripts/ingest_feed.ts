@@ -21,21 +21,24 @@ export interface IngestResult {
   changed: boolean;
 }
 
-export function ingest(opts: { write: boolean; feedsDir?: string; outputPath?: string }): IngestResult {
+export interface ExtraSource { file: string; content: string }
+
+/** `extraSources` are in-memory feeds (e.g. freshly fetched); they replace an on-disk file of the same name. */
+export function ingest(opts: { write: boolean; feedsDir?: string; outputPath?: string; extraSources?: ExtraSource[] }): IngestResult {
   const feedsDir = opts.feedsDir ?? FEEDS_DIR;
   const outputPath = opts.outputPath ?? OUTPUT_PATH;
   const warnings: string[] = [];
   const errors: string[] = [];
   const all: FeedRecord[] = [];
   let rowsRead = 0;
-  const files = fs.existsSync(feedsDir)
-    ? fs.readdirSync(feedsDir).filter((f) => /\.(csv|json)$/i.test(f)).sort()
-    : [];
+  const extra = new Map((opts.extraSources ?? []).map((x) => [x.file, x.content]));
+  const onDisk = fs.existsSync(feedsDir) ? fs.readdirSync(feedsDir).filter((f) => /\.(csv|json)$/i.test(f)) : [];
+  const files = [...new Set([...onDisk, ...extra.keys()])].sort();
 
   for (const file of files) {
     let rows: Record<string, unknown>[];
     try {
-      rows = parseFeedFile(file, fs.readFileSync(path.join(feedsDir, file), "utf-8"));
+      rows = parseFeedFile(file, extra.get(file) ?? fs.readFileSync(path.join(feedsDir, file), "utf-8"));
     } catch (e) {
       errors.push(`${file}: ${(e as Error).message}`);
       continue;

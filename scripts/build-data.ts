@@ -1,8 +1,38 @@
 import * as fs from "fs";
 import * as path from "path";
+import { execFileSync } from "child_process";
 import { createLogger } from "@/src/utils/logging";
 
 const log = createLogger("build-data");
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function gitCommitDate(filePath: string): string | null {
+  try {
+    const out = execFileSync("git", ["log", "-1", "--format=%cs", "--", filePath], {
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return ISO_DATE.test(out) ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveVerifiedDate(casino: Record<string, any>, filePath: string): string {
+  for (const key of ["lastVerified", "updatedAt"]) {
+    const v = casino[key];
+    if (typeof v === "string" && ISO_DATE.test(v) && !Number.isNaN(Date.parse(v))) return v;
+    if (v !== undefined) log.warn(`${path.basename(filePath)}: ignoring invalid ${key} "${v}" (expected YYYY-MM-DD)`);
+  }
+  const fromGit = gitCommitDate(filePath);
+  if (fromGit) return fromGit;
+  // Untracked file or no git history (e.g. a shallow CI clone could report a
+  // misleading date, so CI must use fetch-depth: 0). Never fall back to mtime.
+  const published = typeof casino.datePublished === "string" && ISO_DATE.test(casino.datePublished) ? casino.datePublished : "";
+  log.warn(`${path.basename(filePath)}: no lastVerified and no git history; using datePublished "${published}"`);
+  return published;
+}
 
 function main() {
   const reviewsDir = path.resolve("./src/content/reviews");
@@ -22,9 +52,10 @@ function main() {
       const content = fs.readFileSync(filePath, "utf-8");
       const casino = JSON.parse(content);
       
-      // Dynamic Fact-Check Stamp based on last modified date of the JSON content file
-      const stats = fs.statSync(filePath);
-      const formattedDate = stats.mtime.toISOString().split("T")[0];
+      // Fact-check stamp: explicit lastVerified/updatedAt in the review JSON,
+      // else the file's last git commit date. (File mtime is NOT used: it is
+      // reset on every fresh clone, which made every review look just-verified.)
+      const formattedDate = resolveVerifiedDate(casino, filePath);
       casino.lastModified = formattedDate;
       casino.lastUpdated = formattedDate;
 

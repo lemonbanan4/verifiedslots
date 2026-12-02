@@ -5,9 +5,12 @@
  * gate -> validate JSON-LD / canonicals / sitemap entries -> link checks.
  * --dry-run never writes files. Without it, only src/data/feed-operators.json
  * is written; nothing is committed, pushed or deployed.
- * --offline skips external HTTP link checks.
+ * --offline skips ALL network access: remote feed fetching and link checks.
+ * Without --offline, feeds from FEED_URLS / THREESNET_FEED_URL are fetched first
+ * (snapshots saved to src/content/feeds/ unless --dry-run).
  */
 import { ingest } from "./ingest_feed";
+import { fetchFeeds } from "./fetch_feeds";
 import { buildComparisonJsonLd, buildComparisons, comparisonUrl, loadOverrides, mergeOperators, BASE_URL } from "../src/lib/feed/operators";
 import { casinos } from "../src/data/casinos";
 import { getRegulatorMeta } from "../src/data/regulators";
@@ -36,8 +39,25 @@ async function checkUrl(url: string): Promise<string | null> {
 async function main() {
   console.log(`[pipeline] mode: ${dryRun ? "DRY RUN (no writes)" : "SYNC (writes feed-operators.json only)"}${offline ? ", offline" : ""}`);
 
-  // 1. Ingest
-  const ing = ingest({ write: !dryRun });
+  // 0. Remote feeds (skipped offline or when none are configured)
+  let sources: { file: string; content: string }[] = [];
+  let fetchFailed = false;
+  if (offline) console.log("[0/4] fetch: skipped (--offline)");
+  else {
+    const fetched = await fetchFeeds({ write: !dryRun });
+    sources = fetched.sources;
+    fetched.errors.forEach((e) => problems.push(`fetch: ${e}`));
+    fetchFailed = fetched.errors.length > 0;
+    console.log(
+      fetched.configured === 0
+        ? "[0/4] fetch: no feed URLs configured; using local feed files only"
+        : `[0/4] fetch: ${fetched.sources.length}/${fetched.configured} remote feed(s) fetched`,
+    );
+  }
+
+  // 1. Ingest. After a failed fetch we must not rewrite feed-operators.json:
+  // CI keeps no snapshots, so a partial fetch would silently drop operators.
+  const ing = ingest({ write: !dryRun && !fetchFailed, extraSources: sources });
   console.log(`[1/4] ingest: ${ing.files.length} feed file(s), ${ing.rowsRead} row(s) -> ${ing.records.length} normalized record(s)`);
   ing.warnings.forEach((w) => warnings.push(`ingest: ${w}`));
   ing.errors.forEach((e) => problems.push(`ingest: ${e}`));

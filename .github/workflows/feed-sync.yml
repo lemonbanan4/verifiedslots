@@ -1,0 +1,67 @@
+name: Feed sync
+
+on:
+  schedule:
+    - cron: "17 5 * * *" # daily, 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: feed-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Full history: build-data derives review freshness from `git log`,
+          # which is wrong on a shallow clone.
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Fetches FEED_URLS / THREESNET_FEED_URL (repo secrets), ingests, applies
+      # the quality gate, validates pages and links. Fails the job on any error,
+      # and never rewrites feed-operators.json after a failed fetch.
+      - name: Sync feeds
+        run: npm run pipeline:sync
+        env:
+          FEED_URLS: ${{ secrets.FEED_URLS }}
+          THREESNET_FEED_URL: ${{ secrets.THREESNET_FEED_URL }}
+
+      - run: npm test
+      - run: npm run build
+
+      - name: Open PR if feed data changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- src/data/feed-operators.json; then
+            echo "No change to src/data/feed-operators.json; nothing to do."
+            exit 0
+          fi
+          branch="automation/feed-sync"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add src/data/feed-operators.json
+          git commit -m "chore: sync operator feed data"
+          git push --force origin "$branch"
+          if [ -z "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --head "$branch" --base "${{ github.event.repository.default_branch }}" \
+              --title "chore: sync operator feed data" \
+              --body "Automated daily feed sync. Tests and build passed in the workflow run. Review the diff of \`src/data/feed-operators.json\` before merging."
+          else
+            echo "Open PR already exists for $branch; branch updated."
+          fi
