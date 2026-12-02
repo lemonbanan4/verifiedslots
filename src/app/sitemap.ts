@@ -3,6 +3,7 @@ import { casinos } from "@/src/data/casinos";
 import { REGULATOR_KEYS } from "@/src/data/regulators";
 import auditsData from "@/src/data/audits.json";
 import type { Audit } from "@/src/types/audit";
+import { getPublishedComparisons } from "@/src/lib/feed/operators";
 
 const BASE_URL = "https://verifiedslots.com";
 const audits = auditsData as Audit[];
@@ -53,5 +54,14 @@ export default function sitemap(): MetadataRoute.Sitemap {
     priority: 0.6,
   }));
 
-  return [...staticEntries, ...licenseEntries, ...reviewEntries, ...insightEntries];
+  // Generated comparison pages: only licence types that passed the quality
+  // gate (see src/lib/feed/quality.ts), with the real last-verified date.
+  const comparisonEntries: MetadataRoute.Sitemap = getPublishedComparisons().map((cmp) => ({
+    url: `${BASE_URL}/compare/${cmp.licenseType}`,
+    lastModified: new Date(cmp.lastVerified),
+    changeFrequency: "weekly" as const,
+    priority: 0.85,
+  }));
+
+  return [...staticEntries, ...licenseEntries, ...comparisonEntries, ...reviewEntries, ...insightEntries];
 }

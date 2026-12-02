@@ -11,7 +11,10 @@
     "lint": "npx tsx scripts/build-data.ts && tsc --noEmit",
     "add-review": "npx tsx src/scripts/fetch-casino.ts",
     "generate-newsletter": "npx tsx src/scripts/generate-newsletter.ts",
-    "seed-casinos": "npx tsx scripts/seed-firestore.ts"
+    "seed-casinos": "npx tsx scripts/seed-firestore.ts",
+    "ingest:feed": "npx tsx scripts/ingest_feed.ts",
+    "pipeline:sync": "npx tsx scripts/build-data.ts && npx tsx scripts/pipeline.ts",
+    "test": "npx tsx --test scripts/tests/*.test.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
